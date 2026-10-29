@@ -2207,6 +2207,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   @VisibleForTesting
   public void gracefulShutdownInternal() throws ExecutionException, InterruptedException
   {
+    // Tasks created since the last run only join their task group once discovered.
+    discoverTasks();
+
     for (TaskGroup taskGroup : activelyReadingTaskGroups.values()) {
       for (Entry<String, TaskData> entry : taskGroup.tasks.entrySet()) {
         if (taskInfoProvider.getTaskLocation(entry.getKey()).equals(TaskLocation.unknown())) {

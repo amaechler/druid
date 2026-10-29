@@ -44,6 +44,7 @@ public class SeekableStreamSupervisorScaleDuringTaskRolloverTest extends Seekabl
 
     EasyMock.expect(taskMaster.getTaskRunner()).andReturn(Optional.absent()).anyTimes();
     EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.absent()).anyTimes();
+    expectNoActiveTasks();
     EasyMock.replay(taskMaster);
   }
 

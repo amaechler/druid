@@ -423,6 +423,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
 
     EasyMock.expect(taskMaster.getTaskRunner()).andReturn(Optional.absent()).anyTimes();
     EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.absent()).anyTimes();
+    expectNoActiveTasks();
     EasyMock.replay(taskMaster);
 
     TestSeekableStreamSupervisor supervisor = new TestSeekableStreamSupervisor(10);
@@ -570,6 +571,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
 
     EasyMock.expect(taskMaster.getTaskRunner()).andReturn(Optional.absent()).anyTimes();
     EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.absent()).anyTimes();
+    expectNoActiveTasks();
     EasyMock.replay(taskMaster);
 
     TestSeekableStreamSupervisor supervisor = new TestSeekableStreamSupervisor(2);
@@ -614,6 +616,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
 
     EasyMock.expect(taskMaster.getTaskRunner()).andReturn(Optional.absent()).anyTimes();
     EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.absent()).anyTimes();
+    expectNoActiveTasks();
     EasyMock.replay(taskMaster);
 
     TestSeekableStreamSupervisor supervisor = new TestSeekableStreamSupervisor(3);
@@ -690,6 +693,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
 
     EasyMock.expect(taskMaster.getTaskRunner()).andReturn(Optional.absent()).anyTimes();
     EasyMock.expect(taskMaster.getSupervisorManager()).andReturn(Optional.absent()).anyTimes();
+    expectNoActiveTasks();
     EasyMock.replay(taskMaster);
 
     TestSeekableStreamSupervisor supervisor = new TestSeekableStreamSupervisor(10);
@@ -1307,6 +1311,7 @@ public class SeekableStreamSupervisorSpecTest extends SeekableStreamSupervisorTe
     EasyMock.expect(sm.getMetadataSupervisorManager()).andReturn(msm).anyTimes();
     msm.insert(EasyMock.anyString(), EasyMock.anyObject());
     EasyMock.expectLastCall().andThrow(new RuntimeException("boom")).anyTimes();
+    expectNoActiveTasks();
     EasyMock.replay(taskMaster, sm, msm);
 
     TestSeekableStreamSupervisor supervisor = new TestSeekableStreamSupervisor(10);

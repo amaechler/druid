@@ -20,6 +20,7 @@
 package org.apache.druid.indexing.seekablestream.supervisor;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableList;
 import org.apache.druid.data.input.impl.ByteEntity;
 import org.apache.druid.data.input.impl.DimensionSchema;
@@ -97,6 +98,17 @@ public abstract class SeekableStreamSupervisorTestBase
     rowIngestionMetersFactory = EasyMock.mock(RowIngestionMetersFactory.class);
     taskClientFactory = EasyMock.mock(SeekableStreamIndexTaskClientFactory.class);
     spec = EasyMock.mock(SeekableStreamSupervisorSpec.class);
+  }
+
+  /**
+   * Lets a scale action discover tasks before shutting down the current task groups. Replays {@link #taskStorage},
+   * so stub any other {@code taskStorage} calls first, and call it before replaying {@link #taskMaster}.
+   */
+  protected void expectNoActiveTasks()
+  {
+    EasyMock.expect(taskMaster.getTaskQueue()).andReturn(Optional.absent()).anyTimes();
+    EasyMock.expect(taskStorage.getActiveTasksByDatasource(EasyMock.anyString())).andReturn(ImmutableList.of()).anyTimes();
+    EasyMock.replay(taskStorage);
   }
 
   abstract class BaseTestSeekableStreamSupervisor extends SeekableStreamSupervisor<String, String, ByteEntity>

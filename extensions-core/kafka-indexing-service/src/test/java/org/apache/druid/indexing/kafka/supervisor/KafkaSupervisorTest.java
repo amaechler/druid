@@ -3717,6 +3717,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
     EasyMock.expect(taskRunner.getTaskLocation(id1.getId())).andReturn(location1).anyTimes();
     EasyMock.expect(taskRunner.getTaskLocation(id2.getId())).andReturn(location2).anyTimes();
     EasyMock.expect(taskRunner.getTaskLocation(id3.getId())).andReturn(TaskLocation.unknown()).anyTimes();
+    EasyMock.expect(taskQueue.getActiveTasksForDatasource(DATASOURCE)).andReturn(toMap(id1, id2, id3)).anyTimes();
     EasyMock.expect(taskClient.pauseAsync("id2"))
             .andReturn(Futures.immediateFuture(singlePartitionMap(topic, 0, 15L, 1, 25L, 2, 30L)));
     EasyMock.expect(taskClient.setEndOffsetsAsync("id2", singlePartitionMap(topic, 0, 15L, 1, 25L, 2, 30L), true))
@@ -3730,6 +3731,59 @@ public class KafkaSupervisorTest extends EasyMockSupport
 
     supervisor.gracefulShutdownInternal();
     verifyAll();
+  }
+
+  @Test
+  public void testGracefulShutdownCheckpointsTaskCreatedSinceLastDiscovery() throws Exception
+  {
+    final TaskLocation location = TaskLocation.create("testHost", 1234, -1);
+    supervisor = getTestableSupervisor(1, 1, true, "PT1H", null, null);
+    addSomeEvents(1);
+
+    final Capture<KafkaIndexTask> captured = Capture.newInstance();
+    EasyMock.expect(taskMaster.getTaskQueue()).andReturn(Optional.of(taskQueue)).anyTimes();
+    EasyMock.expect(taskMaster.getTaskRunner()).andReturn(Optional.of(taskRunner)).anyTimes();
+    EasyMock.expect(taskRunner.getRunningTasks()).andReturn(Collections.emptyList()).anyTimes();
+    EasyMock.expect(taskQueue.getActiveTasksForDatasource(DATASOURCE)).andReturn(Map.of()).anyTimes();
+    EasyMock.expect(indexerMetadataStorageCoordinator.retrieveDataSourceMetadata(DATASOURCE))
+            .andReturn(new KafkaDataSourceMetadata(null))
+            .anyTimes();
+    EasyMock.expect(taskQueue.add(EasyMock.capture(captured))).andReturn(true);
+    taskRunner.registerListener(EasyMock.anyObject(TaskRunnerListener.class), EasyMock.anyObject(Executor.class));
+    replayAll();
+
+    supervisor.start();
+    supervisor.runInternal();
+    verifyAll();
+
+    // The task starts reading, but no run has discovered it before the supervisor shuts down its task groups,
+    // e.g. for a scale action.
+    final KafkaIndexTask task = captured.getValue();
+    final Map<KafkaTopicPartition, Long> pausedOffsets = singlePartitionMap(topic, 0, 1L, 1, 1L, 2, 1L);
+    final TreeMap<Integer, Map<KafkaTopicPartition, Long>> checkpoints = new TreeMap<>();
+    checkpoints.put(0, task.getIOConfig().getStartSequenceNumbers().getPartitionSequenceNumberMap());
+
+    final Collection workItems = new ArrayList<>();
+    workItems.add(new TestTaskRunnerWorkItem(task, null, location));
+
+    EasyMock.reset(taskRunner, taskClient, taskQueue, taskStorage);
+    EasyMock.expect(taskRunner.getRunningTasks()).andReturn(workItems).anyTimes();
+    EasyMock.expect(taskRunner.getTaskLocation(task.getId())).andReturn(location).anyTimes();
+    EasyMock.expect(taskQueue.getActiveTasksForDatasource(DATASOURCE)).andReturn(toMap(task)).anyTimes();
+    EasyMock.expect(taskStorage.getTask(task.getId())).andReturn(Optional.of(task)).anyTimes();
+    EasyMock.expect(taskClient.getStatusAsync(task.getId())).andReturn(Futures.immediateFuture(Status.READING));
+    EasyMock.expect(taskClient.getCheckpointsAsync(EasyMock.eq(task.getId()), EasyMock.anyBoolean()))
+            .andReturn(Futures.immediateFuture(checkpoints));
+    EasyMock.expect(taskClient.pauseAsync(task.getId())).andReturn(Futures.immediateFuture(pausedOffsets));
+    EasyMock.expect(taskClient.setEndOffsetsAsync(task.getId(), pausedOffsets, true))
+            .andReturn(Futures.immediateFuture(true));
+    EasyMock.replay(taskRunner, taskClient, taskQueue, taskStorage);
+
+    supervisor.gracefulShutdownInternal();
+    verifyAll();
+
+    Assertions.assertEquals(0, supervisor.getActivelyReadingTaskGroupsCount());
+    Assertions.assertEquals(1, supervisor.getPendingCompletionTaskGroupsCount(0));
   }
 
   @Test
@@ -5667,6 +5721,7 @@ public class KafkaSupervisorTest extends EasyMockSupport
     EasyMock.expect(taskRunner.getTaskLocation(task1.getId())).andReturn(location1).anyTimes();
     EasyMock.expect(taskRunner.getTaskLocation(task2.getId())).andReturn(location2).anyTimes();
     EasyMock.expect(taskRunner.getTaskLocation(task3.getId())).andReturn(location3).anyTimes();
+    EasyMock.expect(taskQueue.getActiveTasksForDatasource(DATASOURCE)).andReturn(toMap(task1, task2, task3)).anyTimes();
     EasyMock.expect(taskClient.pauseAsync(task1.getId())).andReturn(Futures.immediateFuture(singlePartitionMap(topic, 0, 100L)));
     EasyMock.expect(taskClient.pauseAsync(task2.getId())).andReturn(Futures.immediateFuture(singlePartitionMap(topic, 1, 100L)));
     EasyMock.expect(taskClient.pauseAsync(task3.getId())).andReturn(Futures.immediateFuture(singlePartitionMap(topic, 2, 100L)));
