@@ -37,6 +37,7 @@ import org.apache.druid.catalog.storage.sql.SQLCatalogManager;
 import org.apache.druid.data.input.impl.AggregateProjectionSpec;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
 import org.apache.druid.jackson.DefaultObjectMapper;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.metadata.JUnit5TestDerbyConnector;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
@@ -175,6 +176,46 @@ public class TableManagerTest
 
     // Can't replace when deleting
     assertThrows(NotFoundException.class, () -> manager.replace(table3));
+  }
+
+  @Test
+  public void testReplaceVersionFollowsStoredVersion() throws DuplicateKeyException, NotFoundException
+  {
+    final TableSpec spec = new TableSpec(
+        DatasourceDefn.TABLE_TYPE,
+        ImmutableMap.of(DatasourceDefn.SEGMENT_GRANULARITY_PROPERTY, "P1D"),
+        null
+    );
+    final TableMetadata table = TableMetadata.newTable(TableId.datasource("table1"), spec);
+    assertEquals(0, table.updateTime());
+
+    // Back-to-back writes, many within the same millisecond, each from a table whose updateTime is 0.
+    long lastVersion = manager.create(table);
+    for (int i = 0; i < 50; i++) {
+      final long version = manager.replace(table);
+      assertTrue(version > lastVersion, StringUtils.format("replace %d: %d <= %d", i, version, lastVersion));
+      assertEquals(version, manager.read(table.id()).updateTime());
+      lastVersion = version;
+    }
+
+    // A stored version ahead of the clock, as after a clock step back, still gets a newer version.
+    final long futureVersion = System.currentTimeMillis() + 3_600_000L;
+    DERBY_CONNECTOR_RULE.getConnector().getDBI().withHandle(
+        handle -> handle
+            .createStatement(
+                StringUtils.format(
+                    "UPDATE %s_%s SET updateTime = :updateTime WHERE name = :name",
+                    DERBY_CONNECTOR_RULE.metadataTablesConfigSupplier().get().getBase(),
+                    SQLCatalogManager.TABLES_TABLE
+                )
+            )
+            .bind("updateTime", futureVersion)
+            .bind("name", table.id().name())
+            .execute()
+    );
+    final long version = manager.replace(table);
+    assertEquals(futureVersion + 1, version);
+    assertEquals(version, manager.read(table.id()).updateTime());
   }
 
   @Test

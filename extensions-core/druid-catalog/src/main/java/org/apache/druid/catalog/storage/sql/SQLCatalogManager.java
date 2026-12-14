@@ -50,6 +50,7 @@ import org.skife.jdbi.v2.Update;
 import org.skife.jdbi.v2.exceptions.CallbackFailedException;
 import org.skife.jdbi.v2.exceptions.UnableToExecuteStatementException;
 import org.skife.jdbi.v2.tweak.HandleCallback;
+import org.skife.jdbi.v2.util.LongMapper;
 
 import javax.ws.rs.core.Response;
 import java.io.IOException;
@@ -256,6 +257,13 @@ public class SQLCatalogManager implements CatalogManager
       "  AND name = :name\n" +
       "  AND state = 'A'";
 
+  private static final String SELECT_UPDATE_TIME_STMT =
+      "SELECT updateTime\n" +
+      "FROM %s\n" +
+      "WHERE schemaName = :schemaName\n" +
+      "  AND name = :name\n" +
+      "  AND state = 'A'";
+
   @Override
   public long replace(TableMetadata table) throws NotFoundException
   {
@@ -267,21 +275,25 @@ public class SQLCatalogManager implements CatalogManager
             public TableMetadata withHandle(Handle handle) throws NotFoundException
             {
               final TableId id = table.id();
-              final TableSpec spec = table.spec();
-              final long updateTime = nextVersion(table.updateTime());
-              final int updateCount = handle
-                  .createStatement(statement(REPLACE_SPEC_STMT))
-                  .bind(SCHEMA_NAME_COL, id.schema())
-                  .bind(TABLE_NAME_COL, id.name())
-                  .bind(TABLE_TYPE_COL, spec.type())
-                  .bind(PROPERTIES_COL, JacksonUtils.toBytes(jsonMapper, spec.properties()))
-                  .bind(COLUMNS_COL, JacksonUtils.toBytes(jsonMapper, spec.columns()))
-                  .bind(UPDATE_TIME_COL, updateTime)
-                  .execute();
-              if (updateCount == 0) {
-                throw tableNotFound(id);
+              // The new version must follow the row's stored version, so write only if that version is still current.
+              // A replace is a blind overwrite, so a lost race just retries against the newer row. Each statement must
+              // autocommit: inside a snapshot transaction the re-read would see the same version and loop forever.
+              while (true) {
+                final List<Long> current = handle
+                    .createQuery(statement(SELECT_UPDATE_TIME_STMT))
+                    .bind(SCHEMA_NAME_COL, id.schema())
+                    .bind(TABLE_NAME_COL, id.name())
+                    .map(LongMapper.FIRST)
+                    .list();
+                if (current.isEmpty()) {
+                  throw tableNotFound(id);
+                }
+                final long oldVersion = current.get(0);
+                final long updateTime = nextVersion(oldVersion);
+                if (writeSpec(handle, table, updateTime, oldVersion) > 0) {
+                  return table.asUpdate(updateTime);
+                }
               }
-              return table.asUpdate(updateTime);
             }
           }
       );
@@ -311,23 +323,11 @@ public class SQLCatalogManager implements CatalogManager
             @Override
             public TableMetadata withHandle(Handle handle) throws NotFoundException
             {
-              final TableId id = table.id();
-              final TableSpec spec = table.spec();
               final long updateTime = nextVersion(oldVersion);
-              final int updateCount = handle
-                  .createStatement(statement(UPDATE_SPEC_STMT))
-                  .bind(SCHEMA_NAME_COL, id.schema())
-                  .bind(TABLE_NAME_COL, id.name())
-                  .bind(TABLE_TYPE_COL, spec.type())
-                  .bind(PROPERTIES_COL, JacksonUtils.toBytes(jsonMapper, spec.properties()))
-                  .bind(COLUMNS_COL, JacksonUtils.toBytes(jsonMapper, spec.columns()))
-                  .bind(UPDATE_TIME_COL, updateTime)
-                  .bind(OLD_VERSION_PARAM, oldVersion)
-                  .execute();
-              if (updateCount == 0) {
+              if (writeSpec(handle, table, updateTime, oldVersion) == 0) {
                 throw new NotFoundException(
                     "Table %s: not found, is being deleted or update version does not match DB version",
-                    id.sqlName()
+                    table.id().sqlName()
                 );
               }
               return table.asUpdate(updateTime);
@@ -343,6 +343,22 @@ public class SQLCatalogManager implements CatalogManager
       }
       throw e;
     }
+  }
+
+  private int writeSpec(Handle handle, TableMetadata table, long updateTime, long oldVersion)
+  {
+    final TableId id = table.id();
+    final TableSpec spec = table.spec();
+    return handle
+        .createStatement(statement(UPDATE_SPEC_STMT))
+        .bind(SCHEMA_NAME_COL, id.schema())
+        .bind(TABLE_NAME_COL, id.name())
+        .bind(TABLE_TYPE_COL, spec.type())
+        .bind(PROPERTIES_COL, JacksonUtils.toBytes(jsonMapper, spec.properties()))
+        .bind(COLUMNS_COL, JacksonUtils.toBytes(jsonMapper, spec.columns()))
+        .bind(UPDATE_TIME_COL, updateTime)
+        .bind(OLD_VERSION_PARAM, oldVersion)
+        .execute();
   }
 
   private static final String SELECT_PROPERTIES_STMT =
