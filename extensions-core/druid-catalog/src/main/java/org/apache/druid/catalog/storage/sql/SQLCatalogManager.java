@@ -247,7 +247,8 @@ public class SQLCatalogManager implements CatalogManager
     }
   }
 
-  private static final String REPLACE_SPEC_STMT =
+  private static final String OLD_VERSION_PARAM = "oldVersion";
+  private static final String UPDATE_SPEC_STMT =
       "UPDATE %s\n SET\n" +
       "  tableType = :tableType,\n" +
       "  properties = :properties,\n" +
@@ -255,7 +256,8 @@ public class SQLCatalogManager implements CatalogManager
       "  updateTime = :updateTime\n" +
       "WHERE schemaName = :schemaName\n" +
       "  AND name = :name\n" +
-      "  AND state = 'A'";
+      "  AND state = 'A'\n" +
+      "  AND updateTime = :oldVersion";
 
   private static final String SELECT_UPDATE_TIME_STMT =
       "SELECT updateTime\n" +
@@ -275,20 +277,18 @@ public class SQLCatalogManager implements CatalogManager
             public TableMetadata withHandle(Handle handle) throws NotFoundException
             {
               final TableId id = table.id();
-              // The new version must follow the row's stored version, so write only if that version is still current.
-              // A replace is a blind overwrite, so a lost race just retries against the newer row. Each statement must
-              // autocommit: inside a snapshot transaction the re-read would see the same version and loop forever.
+              // Each statement must autocommit: inside a snapshot transaction the re-read would see the same version
+              // and this loop would never end.
               while (true) {
-                final List<Long> current = handle
+                final Long oldVersion = handle
                     .createQuery(statement(SELECT_UPDATE_TIME_STMT))
                     .bind(SCHEMA_NAME_COL, id.schema())
                     .bind(TABLE_NAME_COL, id.name())
                     .map(LongMapper.FIRST)
-                    .list();
-                if (current.isEmpty()) {
+                    .first();
+                if (oldVersion == null) {
                   throw tableNotFound(id);
                 }
-                final long oldVersion = current.get(0);
                 final long updateTime = nextVersion(oldVersion);
                 if (writeSpec(handle, table, updateTime, oldVersion) > 0) {
                   return table.asUpdate(updateTime);
@@ -307,11 +307,6 @@ public class SQLCatalogManager implements CatalogManager
       throw e;
     }
   }
-
-  private static final String OLD_VERSION_PARAM = "oldVersion";
-  private static final String UPDATE_SPEC_STMT =
-      REPLACE_SPEC_STMT +
-      "  AND updateTime = :oldVersion";
 
   @Override
   public long update(TableMetadata table, long oldVersion) throws NotFoundException

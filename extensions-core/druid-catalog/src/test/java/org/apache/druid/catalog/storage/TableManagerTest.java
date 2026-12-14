@@ -32,7 +32,6 @@ import org.apache.druid.catalog.model.TableId;
 import org.apache.druid.catalog.model.TableMetadata;
 import org.apache.druid.catalog.model.TableSpec;
 import org.apache.druid.catalog.model.table.DatasourceDefn;
-import org.apache.druid.catalog.storage.sql.CatalogManager;
 import org.apache.druid.catalog.storage.sql.SQLCatalogManager;
 import org.apache.druid.data.input.impl.AggregateProjectionSpec;
 import org.apache.druid.data.input.impl.StringDimensionSchema;
@@ -67,7 +66,7 @@ public class TableManagerTest
   @RegisterExtension
   public static final JUnit5TestDerbyConnector DERBY_CONNECTOR_RULE =
           new JUnit5TestDerbyConnector();
-  private CatalogManager manager;
+  private SQLCatalogManager manager;
 
   @BeforeEach
   public void setUp()
@@ -204,9 +203,8 @@ public class TableManagerTest
         handle -> handle
             .createStatement(
                 StringUtils.format(
-                    "UPDATE %s_%s SET updateTime = :updateTime WHERE name = :name",
-                    DERBY_CONNECTOR_RULE.metadataTablesConfigSupplier().get().getBase(),
-                    SQLCatalogManager.TABLES_TABLE
+                    "UPDATE %s SET updateTime = :updateTime WHERE name = :name",
+                    manager.getTableDefnTable()
                 )
             )
             .bind("updateTime", futureVersion)
